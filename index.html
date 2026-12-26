@@ -74,6 +74,11 @@ async function student(id) {
   const s = await call({ action: "find", id });
   if (!s) return;
   if (s.error) return home(s.error);
+  if (!s.eggDay) {
+    const r = await call({ action: "register", id });
+    if (r) home(r.error || r.ok);
+    return;
+  }
   view.textContent = "";
   el("div", s.name + " · Class " + s.cls + " · " + s.id, "card");
   const send = async data => {
@@ -100,10 +105,11 @@ async function dashboard() {
   if (d.error) return home(d.error);
   view.textContent = "";
   const n = d.egg + d.banana;
+  el("div", "👥 Students counted today: " + d.present + " of " + d.total, "card");
   el("div", "🥚 Egg: " + d.egg, "card egg");
   el("div", "🍌 Banana: " + d.banana, "card ban");
-  el("div", "Received " + d.received + " · Waiting " + (n - d.received) + " · Not registered " + (d.total - n), "card");
-  for (const c in d.classes) el("div", c + ": Egg " + d.classes[c].egg + ", Banana " + d.classes[c].banana, "card");
+  el("div", "Received " + d.received + " · Waiting " + (n - d.received) + " · Not scanned " + (d.total - d.present), "card");
+  for (const c in d.classes) el("div", c + ": Present " + d.classes[c].present + ", Egg " + d.classes[c].egg + ", Banana " + d.classes[c].banana, "card");
   el("button", "Back", "go", () => home());
 }
 login();
