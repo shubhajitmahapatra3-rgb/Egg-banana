@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Egg and Banana</title>
+<style>
+body{margin:0;font-family:system-ui,sans-serif;background:#eef3fb;color:#10234a;font-size:18px}
+header{background:#0b4db3;color:#fff;text-align:center;padding:12px;font-weight:700}
+main{max-width:480px;margin:auto;padding:12px}
+button,input{font:inherit;width:100%;box-sizing:border-box;padding:16px;margin:6px 0;border-radius:12px;border:2px solid #0b4db3;background:#fff;color:#10234a;font-weight:700}
+.go{background:#0b4db3;color:#fff}.card{background:#fff;border-radius:14px;padding:16px;margin:8px 0;text-align:center}
+.egg{background:#fff0b8;font-size:30px}.ban{background:#dcf6d0;font-size:30px}.sel{outline:6px solid #0b4db3}
+</style></head><body>
+<header>PM SHRI RMJ Nodal High School<br>Egg &amp; Banana</header>
+<main><div id="view"></div><div id="reader"></div></main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js"></script>
+<script>
+// PASTE your Apps Script web app link between the quotes:
+const API = "https://script.google.com/macros/s/AKfycbzOrfAOHFoHsr03rR6rGcLiXqiccVdaALmOLDWhJVpvsUFJdHCzJcJwuG732LcglDpC/exec";
+
+let pin = "", role = "", scanner = null, busy = false;
+const view = document.getElementById("view");
+function el(tag, text, cls, click) {
+  const e = document.createElement(tag);
+  e.textContent = text; e.className = cls || "";
+  if (click) e.onclick = click;
+  view.appendChild(e); return e;
+}
+const icon = c => c === "EGG" ? "🥚 EGG" : "🍌 BANANA";
+async function call(data) {
+  if (busy) return null;
+  busy = true;
+  try {
+    const r = await fetch(API, { method: "POST", body: JSON.stringify({ ...data, pin }) });
+    return await r.json();
+  } catch (e) { return { error: "No connection. Check internet and try again." }; }
+  finally { busy = false; }
+}
+function login(msg) {
+  view.textContent = "";
+  if (msg) el("div", msg, "card");
+  const box = el("input", "");
+  box.type = "password"; box.inputMode = "numeric"; box.placeholder = "Your 6-digit PIN";
+  el("button", "LOGIN", "go", async () => {
+    pin = box.value.trim();
+    const r = await call({ action: "login" });
+    if (!r) return;
+    if (r.error) return login(r.error);
+    role = r.role; home();
+  });
+}
+function home(msg) {
+  view.textContent = "";
+  if (msg) el("div", msg, "card");
+  el("button", "📷 SCAN CARD", "go", scan);
+  el("button", "📊 DASHBOARD", "", dashboard);
+}
+async function stop() {
+  if (!scanner) return;
+  const s = scanner; scanner = null;
+  try { await s.stop(); s.clear(); } catch (e) {}
+}
+async function scan() {
+  view.textContent = "";
+  el("button", "Cancel", "", async () => { await stop(); home(); });
+  scanner = new Html5Qrcode("reader");
+  try {
+    await scanner.start({ facingMode: "environment" }, { fps: 10, qrbox: 240 }, async text => {
+      if (!scanner) return;
+      await stop(); student(text.trim());
+    });
+  } catch (e) { await stop(); home("Camera did not open. Allow camera permission."); }
+}
+async function student(id) {
+  view.textContent = ""; el("div", "Please wait...", "card");
+  const s = await call({ action: "find", id });
+  if (!s) return;
+  if (s.error) return home(s.error);
+  view.textContent = "";
+  el("div", s.name + " · Class " + s.cls + " · " + s.id, "card");
+  const send = async data => {
+    const r = await call(data);
+    if (r) home(r.error || r.ok);
+  };
+  if (!s.choice) {
+    let choice = "";
+    const egg = el("button", "🥚 EGG", "egg", () => pick("EGG"));
+    const ban = el("button", "🍌 BANANA", "ban", () => pick("BANANA"));
+    const ok = el("button", "SUBMIT", "go", () => choice && send({ action: "register", id, choice }));
+    const pick = c => { choice = c; egg.classList.toggle("sel", c === "EGG"); ban.classList.toggle("sel", c === "BANANA"); };
+  } else {
+    el("div", icon(s.choice), "card " + (s.choice === "EGG" ? "egg" : "ban"));
+    if (s.received) el("div", "Already received", "card");
+    else if (role === "MDM") el("button", "✔ RECEIVED", "go", () => send({ action: "receive", id }));
+    else el("div", "Already registered. MDM staff gives food.", "card");
+  }
+  el("button", "Back", "", () => home());
+}
+async function dashboard() {
+  const d = await call({ action: "summary" });
+  if (!d) return;
+  if (d.error) return home(d.error);
+  view.textContent = "";
+  const n = d.egg + d.banana;
+  el("div", "🥚 Egg: " + d.egg, "card egg");
+  el("div", "🍌 Banana: " + d.banana, "card ban");
+  el("div", "Received " + d.received + " · Waiting " + (n - d.received) + " · Not registered " + (d.total - n), "card");
+  for (const c in d.classes) el("div", c + ": Egg " + d.classes[c].egg + ", Banana " + d.classes[c].banana, "card");
+  el("button", "Back", "go", () => home());
+}
+login();
+</script></body></html>
