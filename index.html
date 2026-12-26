@@ -1,6 +1,9 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Egg and Banana</title>
+<title>RMJ MDM</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<meta name="theme-color" content="#0b4db3">
 <style>
 body{margin:0;font-family:system-ui,sans-serif;background:#eef3fb;color:#10234a;font-size:18px}
 header{background:#0b4db3;color:#fff;text-align:center;padding:12px;font-weight:700}
@@ -16,7 +19,7 @@ button,input{font:inherit;width:100%;box-sizing:border-box;padding:16px;margin:6
 // PASTE your Apps Script web app link between the quotes:
 const API = "https://script.google.com/macros/s/AKfycbzOrfAOHFoHsr03rR6rGcLiXqiccVdaALmOLDWhJVpvsUFJdHCzJcJwuG732LcglDpC/exec";
 
-let pin = "", role = "", scanner = null, busy = false;
+let who = "", pin = "", role = "", scanner = null, busy = false;
 const view = document.getElementById("view");
 function el(tag, text, cls, click) {
   const e = document.createElement(tag);
@@ -25,6 +28,39 @@ function el(tag, text, cls, click) {
   view.appendChild(e); return e;
 }
 const icon = c => c === "EGG" ? "🥚 EGG" : "🍌 BANANA";
+async function post(data) {
+  try {
+    const r = await fetch(API, { method: "POST", body: JSON.stringify({ ...data, pin }) });
+    return await r.json();
+  } catch (e) { return { error: "No connection. Check internet and try again." }; }
+}
+
+// ---- morning scans: saved on the phone first, then sent in groups ----
+let students = new Map(), eggDay = false, openedOn = "", sending = false, note = "";
+function load(k, d) { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (e) { return d; } }
+function store(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+let queue = load("queue", []);
+function status() {
+  const e = document.getElementById("status");
+  if (e) e.textContent = (queue.length ? "⏳ Saving: " + queue.length + " left" : "✔ All scans saved") + (note ? " · " + note : "");
+}
+async function flush() {
+  if (sending || !queue.length || !pin) return;
+  sending = true;
+  const items = queue.slice(0, 25);
+  const r = await post({ action: "batch", items });
+  if (r && r.saved !== undefined) {
+    queue = queue.slice(items.length); store("queue", queue);
+    note = r.skipped.length ? r.skipped.slice(-2).join(", ") : "";
+  }
+  sending = false; status();
+}
+setInterval(flush, 1500);
+function begin(r) {
+  role = r.role; who = r.name; eggDay = r.eggDay; openedOn = new Date().toDateString();
+  students = new Map(r.students.map(s => [s[0], { name: s[1], cls: s[2] }]));
+}
+
 async function call(data) {
   if (busy) return null;
   busy = true;
@@ -33,6 +69,16 @@ async function call(data) {
     return await r.json();
   } catch (e) { return { error: "No connection. Check internet and try again." }; }
   finally { busy = false; }
+}
+function forget() { try { localStorage.removeItem("pin"); } catch (e) {} pin = ""; }
+async function auto() {
+  try { pin = localStorage.getItem("pin") || ""; } catch (e) {}
+  if (!pin) return login();
+  view.textContent = ""; el("div", "Opening...", "card");
+  const r = await call({ action: "login" });
+  if (r.error === "Wrong PIN") { forget(); return login("Please enter your PIN"); }
+  if (r.error) { view.textContent = ""; el("div", r.error, "card"); el("button", "Try again", "go", auto); return; }
+  begin(r); home();
 }
 function login(msg) {
   view.textContent = "";
@@ -44,60 +90,132 @@ function login(msg) {
     const r = await call({ action: "login" });
     if (!r) return;
     if (r.error) return login(r.error);
-    role = r.role; home();
+    begin(r);
+    try { localStorage.setItem("pin", pin); } catch (e) {}
+    home();
   });
 }
 function home(msg) {
+  if (openedOn !== new Date().toDateString()) return auto();
   view.textContent = "";
   if (msg) el("div", msg, "card");
-  el("button", "📷 SCAN CARD", "go", scan);
+  el("div", who, "card");
+  el("div", "", "card").id = "status"; status();
+  if (eggDay) {
+    el("button", "📷 MORNING SCAN", "go", () => scan("morning"));
+    el("button", "🍽 SERVE FOOD (recess)", "egg", () => scan("serve"));
+  } else el("button", "📷 SCAN CARDS", "go", () => scan("morning"));
   el("button", "📊 DASHBOARD", "", dashboard);
+  el("button", "Logout", "", () => {
+    if (queue.length) return home("Wait: scans are still saving.");
+    forget(); login();
+  });
+}
+const reader = document.getElementById("reader");
+let audio = null, lastId = "", lastAt = 0, working = false, count = 0;
+function beep(good) {
+  try {
+    const o = audio.createOscillator();
+    o.frequency.value = good ? 1200 : 300;
+    o.connect(audio.destination); o.start(); o.stop(audio.currentTime + (good ? 0.12 : 0.5));
+  } catch (e) {}
+  if (navigator.vibrate) navigator.vibrate(good ? 80 : [200, 100, 200]);
 }
 async function stop() {
   if (!scanner) return;
   const s = scanner; scanner = null;
   try { await s.stop(); s.clear(); } catch (e) {}
 }
-async function scan() {
+function panel(msg, cls) {
   view.textContent = "";
-  el("button", "Cancel", "", async () => { await stop(); home(); });
-  scanner = new Html5Qrcode("reader");
+  el("button", "■ Stop scanning (" + count + " done)", "", async () => { await stop(); home(); });
+  el("div", msg, "card " + (cls || ""));
+}
+let mode = "morning";
+function today() {
+  const t = load("done", {});
+  return t.day === new Date().toDateString() ? t : { day: new Date().toDateString(), ids: {} };
+}
+function save(id, choice) {
+  const t = today(); t.ids[id] = choice || "PRESENT"; store("done", t);
+  queue.push({ id, choice, ts: Date.now() }); store("queue", queue);
+  flush();
+}
+function showStatus() { el("div", "", "card").id = "status"; status(); }
+function resume() {
+  reader.style.display = "";
+  try { scanner.resume(); } catch (e) {}
+  lastAt = Date.now(); working = false;
+}
+function morning(raw) {
+  const id = raw.toUpperCase();
+  if (working || !scanner || (id === lastId && Date.now() - lastAt < 4000)) { if (id === lastId) lastAt = Date.now(); return; }
+  lastId = id; lastAt = Date.now();
+  const s = students.get(id);
+  if (!s) { beep(false); panel("Card not in list: " + id.slice(0, 30), "egg"); return showStatus(); }
+  if (today().ids[id]) { beep(false); panel(s.name + ": already scanned on this phone", "egg"); return showStatus(); }
+  const done = choice => { save(id, choice); count++; beep(true); panel("✔ " + s.name + " · " + s.cls + (choice ? " · " + choice : ""), "ban"); showStatus(); };
+  if (!eggDay) return done("");
+  working = true;
+  try { scanner.pause(true); } catch (e) {}
+  reader.style.display = "none";
+  panel(s.name + " · Class " + s.cls);
+  el("button", "🥚 EGG", "egg", () => { done("EGG"); resume(); });
+  el("button", "🍌 BANANA", "ban", () => { done("BANANA"); resume(); });
+  el("button", "Skip", "", () => { lastId = ""; panel("Show the next card"); resume(); });
+}
+async function scan(m) {
+  mode = m;
+  try { audio = audio || new AudioContext(); audio.resume(); } catch (e) {}
+  count = 0; lastId = ""; working = false;
+  panel("Show the next card");
+  reader.style.display = "";
+  scanner = new Html5Qrcode("reader", { formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE], experimentalFeatures: { useBarCodeDetectorIfSupported: true }, verbose: false });
   try {
-    await scanner.start({ facingMode: "environment" }, { fps: 10, qrbox: 240 }, async text => {
-      if (!scanner) return;
-      await stop(); student(text.trim());
-    });
+    await scanner.start({ facingMode: "environment" }, { fps: 15, qrbox: 240 }, text => (mode === "morning" ? morning : student)(text.trim()));
   } catch (e) { await stop(); home("Camera did not open. Allow camera permission."); }
 }
+async function send(data) {
+  let r = await call(data);
+  if (r && r.error && r.error.startsWith("Server busy")) r = await call(data);
+  return r;
+}
+function next(r) {
+  if (!scanner) return;
+  if (r.ok) count++; else lastId = "";
+  lastAt = Date.now();
+  beep(!!r.ok);
+  panel(r.ok || r.error, r.ok ? "ban" : "egg");
+  reader.style.display = "";
+  try { scanner.resume(); } catch (e) {}
+  working = false;
+}
 async function student(id) {
-  view.textContent = ""; el("div", "Please wait...", "card");
-  const s = await call({ action: "find", id });
-  if (!s) return;
-  if (s.error) return home(s.error);
-  if (!s.eggDay) {
-    const r = await call({ action: "register", id });
-    if (r) home(r.error || r.ok);
-    return;
-  }
-  view.textContent = "";
-  el("div", s.name + " · Class " + s.cls + " · " + s.id, "card");
-  const send = async data => {
-    const r = await call(data);
-    if (r) home(r.error || r.ok);
+  // ignore the same card while it is still in front of the camera
+  if (working || !scanner || (id === lastId && Date.now() - lastAt < 8000)) { if (id === lastId) lastAt = Date.now(); return; }
+  working = true; lastId = id;
+  panel("Please wait...");
+  const s = await send({ action: "scan", id });
+  if (!scanner) return;
+  if (!s) { working = false; lastId = ""; return; }
+  if (s.ok || s.error) return next(s);
+  try { scanner.pause(true); } catch (e) {}
+  reader.style.display = "none";
+  panel(s.name + " · Class " + s.cls);
+  const act = async data => {
+    panel("Saving...");
+    const r = await send(data);
+    if (r) next(r);
   };
   if (!s.choice) {
-    let choice = "";
-    const egg = el("button", "🥚 EGG", "egg", () => pick("EGG"));
-    const ban = el("button", "🍌 BANANA", "ban", () => pick("BANANA"));
-    const ok = el("button", "SUBMIT", "go", () => choice && send({ action: "register", id, choice }));
-    const pick = c => { choice = c; egg.classList.toggle("sel", c === "EGG"); ban.classList.toggle("sel", c === "BANANA"); };
+    el("div", "Not registered today. If just scanned, wait a few seconds and try again.", "card egg");
   } else {
     el("div", icon(s.choice), "card " + (s.choice === "EGG" ? "egg" : "ban"));
     if (s.received) el("div", "Already received", "card");
-    else if (role === "MDM") el("button", "✔ RECEIVED", "go", () => send({ action: "receive", id }));
-    else el("div", "Already registered. MDM staff gives food.", "card");
+    else if (s.mdm) el("button", "✔ RECEIVED", "go", () => act({ action: "receive", id }));
+    else el("div", "Already registered. Today's MDM duty staff gives food.", "card");
   }
-  el("button", "Back", "", () => home());
+  el("button", "Next card", "", () => { lastAt = Date.now(); lastId = ""; panel("Show the next card"); resume(); });
 }
 async function dashboard() {
   const d = await call({ action: "summary" });
@@ -112,5 +230,5 @@ async function dashboard() {
   for (const c in d.classes) el("div", c + ": Present " + d.classes[c].present + ", Egg " + d.classes[c].egg + ", Banana " + d.classes[c].banana, "card");
   el("button", "Back", "go", () => home());
 }
-login();
+auto();
 </script></body></html>
