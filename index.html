@@ -27,7 +27,7 @@ function el(tag, text, cls, click) {
   if (click) e.onclick = click;
   view.appendChild(e); return e;
 }
-const icon = c => c === "EGG" ? "🥚 EGG" : "🍌 BANANA";
+const icon = c => c === "EGG" ? "🥚 EGG" : c === "BANANA" ? "🍌 BANANA" : "❌ NO MDM";
 async function post(data) {
   try {
     const r = await fetch(API, { method: "POST", body: JSON.stringify({ ...data, pin }) });
@@ -155,13 +155,19 @@ function morning(raw) {
   if (!s) { beep(false); panel("Card not in list: " + id.slice(0, 30), "egg"); return showStatus(); }
   if (today().ids[id]) { beep(false); panel(s.name + ": already scanned on this phone", "egg"); return showStatus(); }
   const done = choice => { save(id, choice); count++; beep(true); panel("✔ " + s.name + " · " + s.cls + (choice ? " · " + choice : ""), "ban"); showStatus(); };
-  if (!eggDay) return done("");
   working = true;
   try { scanner.pause(true); } catch (e) {}
   reader.style.display = "none";
   panel(s.name + " · Class " + s.cls);
-  el("button", "🥚 EGG", "egg", () => { done("EGG"); resume(); });
-  el("button", "🍌 BANANA", "ban", () => { done("BANANA"); resume(); });
+  if (eggDay) {
+    el("button", "🥚 EGG", "egg", () => { done("EGG"); resume(); });
+    el("button", "🍌 BANANA", "ban", () => { done("BANANA"); resume(); });
+    el("button", "❌ NO MDM", "", () => { done("NO MDM"); resume(); });
+  } else {
+    el("div", "Will you take MDM today?", "card");
+    el("button", "✅ MDM YES", "ban", () => { done(""); resume(); });
+    el("button", "❌ MDM NO", "egg", () => { done("NO MDM"); resume(); });
+  }
   el("button", "Skip", "", () => { lastId = ""; panel("Show the next card"); resume(); });
 }
 async function scan(m) {
@@ -212,6 +218,7 @@ async function student(id) {
   } else {
     el("div", icon(s.choice), "card " + (s.choice === "EGG" ? "egg" : "ban"));
     if (s.received) el("div", "Already received", "card");
+    else if (s.choice === "NO MDM") el("div", "Not taking MDM today", "card");
     else if (s.mdm) el("button", "✔ RECEIVED", "go", () => act({ action: "receive", id }));
     else el("div", "Already registered. Today's MDM duty staff gives food.", "card");
   }
@@ -224,9 +231,21 @@ async function dashboard() {
   view.textContent = "";
   const n = d.egg + d.banana;
   el("div", "👥 Students counted today: " + d.present + " of " + d.total, "card");
+  el("div", "✅ Taking MDM: " + (d.present - d.noMdm) + " · ❌ Not taking: " + d.noMdm, "card");
   el("div", "🥚 Egg: " + d.egg, "card egg");
   el("div", "🍌 Banana: " + d.banana, "card ban");
   el("div", "Received " + d.received + " · Waiting " + (n - d.received) + " · Not scanned " + (d.total - d.present), "card");
+  const f = d.food;
+  if (f) {
+    el("div", "🍛 Materials needed today", "card");
+    el("div", "Primary " + f.present[0] + " · Upper primary " + f.present[1] + " · High " + f.present[2], "card");
+    for (const i of f.items) {
+      const q = i.unit === "g" ? (i.qty / 1000).toFixed(2) + " kg · " : i.unit === "no" ? i.qty + " nos · " : "";
+      el("div", i.name + ": " + q + "₹" + i.cost.toFixed(2), "card");
+    }
+    el("div", "Total: ₹" + f.total.toFixed(2), "card ban");
+    if (f.unknown) el("div", "⚠ " + f.unknown + " scanned students have no valid class, so they are not included", "card egg");
+  }
   for (const c in d.classes) el("div", c + ": Present " + d.classes[c].present + ", Egg " + d.classes[c].egg + ", Banana " + d.classes[c].banana, "card");
   el("button", "Back", "go", () => home());
 }
